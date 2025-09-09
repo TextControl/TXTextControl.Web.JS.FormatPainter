@@ -1,0 +1,282 @@
+﻿@using TXTextControl.Web.MVC
+@using TXTextControl.Web
+
+@{
+    var sDocument = @"<html><body>
+       <h2>Format Painter Demo</h2>
+       <p><strong>Instructions:</strong></p>
+       <ol>
+           <li>Select text with uniform formatting (like the blue paragraph below)</li>
+           <li>Click ""Copy Format"" to capture the formatting</li>
+           <li>Select different text and click ""Paste Format"" to apply it</li>
+           <li>Try ""Create Style from Format"" to save formatting as a reusable style</li>
+           <li>Use the dropdown to apply saved styles to other text</li>
+           <li>Saved styles can also be used via ribbon's ""Styles"" dropdown</li>
+       </ol>
+       <p><em>Note: Only uniform formatting selections will work - mixed formatting triggers validation.</em></p>
+
+       <hr/>
+
+       <p style=""font-family: Arial; font-size: 14pt; color: blue;"">This paragraph uses Arial font, 14pt size, and blue color for consistent branding.</p>
+       <p style=""font-family: Times New Roman; font-size: 12pt; color: magenta;"">This section uses Times New Roman font, 12pt size, and magenta color - different formatting entirely.</p>
+       </body></html>";
+}
+
+@Html.TXTextControl().TextControl(settings =>
+{
+    settings.UserNames = new string[] { "Tim Typer" };
+}).LoadText(sDocument, TXTextControl.Web.StringStreamType.HTMLFormat).Render()
+
+<div class="btn-toolbar gap-2" role="toolbar" aria-label="Format painter toolbar">
+    <!-- Copy and paste -->
+    <div class="btn-group" role="group" aria-label="Copy and paste format">
+        <button type="button" class="btn btn-primary" id="copyFormatButton">Copy Format</button>
+        <button type="button" class="btn btn-primary" id="pasteFormatButton" disabled>Paste Format</button>
+    </div>
+
+    <!-- Create style -->
+    <div class="btn-group" role="group" aria-label="Create style">
+        <button type="button" class="btn btn-primary" id="createStyleButton">Create Style from Format</button>
+    </div>
+
+    <!-- Choose and apply style -->
+    <div class="input-group" role="group" aria-label="Choose and apply style" style="max-width: 28rem;">
+        <label class="input-group-text" for="customStylesDropdown">Style</label>
+        <select class="form-select" id="customStylesDropdown" disabled>
+            <option value="">Select a custom style…</option>
+        </select>
+        <button type="button" class="btn btn-primary" id="applyStyleButton" disabled>Apply Style</button>
+    </div>
+</div>
+
+
+<script>
+
+    // Global variables
+    let copiedFormat = null;
+    let styleCounter = 1;
+    let customStyles = {};
+
+    // Promise wrappers for TX Text Control API
+    const get = (method) =>
+        new Promise((resolve, reject) =>
+            TXTextControl.selection[method](v => resolve(v), e => reject(e))
+        );
+
+    const set = (method, val) =>
+        new Promise((resolve, reject) =>
+            TXTextControl.selection[method](val, () => resolve(), e => reject(e))
+        );
+
+    const getLength = () =>
+        new Promise((resolve, reject) =>
+            TXTextControl.selection.getLength(v => resolve(v), e => reject(e))
+        );
+
+    const selectWord = () =>
+        new Promise((resolve, reject) =>
+            TXTextControl.selectWord(() => resolve(), e => reject(e))
+        );
+
+    // Utility function to check if selected text has uniform formatting
+    function isCommonValueSelectedAsync(selection, attr) {
+      return new Promise((resolve, reject) => {
+        selection.isCommonSelectionValueSelected(
+          attr,
+          (result) => {
+            resolve(result); // true/false
+          },
+          reject
+        );
+      });
+    }
+
+    // Main event handler - runs when TX Text Control is fully loaded
+    TXTextControl.addEventListener("textControlLoaded", () => {
+
+      // Get references to all UI elements
+      const copyFormatButton = document.getElementById("copyFormatButton");
+      const pasteFormatButton = document.getElementById("pasteFormatButton");
+      const createStyleButton = document.getElementById("createStyleButton");
+      const customStylesDropdown = document.getElementById("customStylesDropdown");
+      const applyStyleButton = document.getElementById("applyStyleButton");
+
+      // Copy formatting from selected text
+      copyFormatButton.addEventListener("click", async () => {
+        // Validate that selection has uniform formatting
+        const isUniform = await isCommonValueSelectedAsync(
+          TXTextControl.selection,
+          TXTextControl.Selection.Attribute.All
+        );
+
+        if (isUniform) {
+          // Capture all formatting attributes from current selection
+          copiedFormat = {
+            baseline: await get("getBaseline"),
+            bold: await get("getBold"),
+            fontName: await get("getFontName"),
+            fontSize: await get("getFontSize"),
+            foreColor: await get("getForeColor"),
+            italic: await get("getItalic"),
+            strikeout: await get("getStrikeout"),
+            textBackColor: await get("getTextBackColor"),
+            underline: await get("getUnderline")
+          };
+
+          pasteFormatButton.disabled = false;
+          console.log("Format copied successfully.");
+        } else {
+          alert("Please select text with uniform formatting to copy the format.");
+        }
+      });
+
+      // Apply previously copied formatting to current selection
+      pasteFormatButton.addEventListener("click", async () => {
+        if (!copiedFormat) {
+            pasteFormatButton.disabled = true;
+            return;
+        }
+
+        try {
+          // Apply all captured formatting attributes to current selection
+          await set("setBaseline", copiedFormat.baseline);
+          await set("setBold", copiedFormat.bold);
+          await set("setFontName", copiedFormat.fontName);
+          await set("setFontSize", copiedFormat.fontSize);
+          await set("setForeColor", copiedFormat.foreColor);
+          await set("setItalic", copiedFormat.italic);
+          await set("setStrikeout", copiedFormat.strikeout);
+          await set("setTextBackColor", copiedFormat.textBackColor);
+          await set("setUnderline", copiedFormat.underline);
+
+          console.log("Format pasted successfully.");
+        } catch (err) {
+          alert("Paste failed: " + err.message);
+          console.error(err);
+        }
+      });
+
+    // Convert font size from points to twips (required by TX Text Control)
+    function ptToTwips(pt) {
+      return pt * 20;
+    }
+
+    // Function to create a new inline style in TX Text Control's style collection
+    function addStyle(styleName, format) {
+        return new Promise((resolve, reject) => {
+            TXTextControl.inlineStyles.add(
+                styleName,
+                (style) => {
+                    // Apply formatting values to the new style
+                    style.setFontName(format.fontName);
+                    style.setFontSize(ptToTwips(format.fontSize)); // Convert to twips
+                    style.setForeColor(format.foreColor);
+                    style.setBold(format.bold);
+                    style.setItalic(format.italic);
+                    style.setUnderline(format.underline);
+                    style.setStrikeout(format.strikeout);
+                    style.setBaseline(format.baseline);
+                    style.setTextBackColor(format.textBackColor);
+                    resolve(style);
+                },
+                (error) => reject(error)
+            );
+        });
+    }
+
+    // Function to add style to dropdown
+    function addStyleToDropdown(styleName) {
+        const option = document.createElement("option");
+        option.value = styleName;
+        option.textContent = styleName;
+        const customStylesDropdown = document.getElementById("customStylesDropdown");
+        customStylesDropdown.appendChild(option);
+
+        // Enable dropdown when first style is added
+        if (customStylesDropdown.children.length === 2) {
+            customStylesDropdown.disabled = false;
+        }
+    }
+
+      // Create a reusable style from selected text formatting
+      createStyleButton.addEventListener("click", async () => {
+        try {
+          // Validate uniform formatting before creating style
+          const isUniform = await isCommonValueSelectedAsync(
+            TXTextControl.selection,
+            TXTextControl.Selection.Attribute.All
+          );
+
+          if (!isUniform) {
+            alert("Please select text with uniform formatting to create a style.");
+            return;
+          }
+
+          // Capture current selection's formatting
+          const currentFormat = {
+            baseline: await get("getBaseline"),
+            bold: await get("getBold"),
+            fontName: await get("getFontName"),
+            fontSize: await get("getFontSize"),
+            foreColor: await get("getForeColor"),
+            italic: await get("getItalic"),
+            strikeout: await get("getStrikeout"),
+            textBackColor: await get("getTextBackColor"),
+            underline: await get("getUnderline")
+          };
+
+          // Generate unique style name and create the style
+          const styleName = "CustomStyle" + styleCounter++;
+          // Add the created style in TX Text Control's inline styles collection
+          const addedStyle = await addStyle(styleName, currentFormat, "inline");
+
+          if (addedStyle) {
+            // Store for dropdown usage and add to UI
+            customStyles[styleName] = { ...currentFormat };
+            addStyleToDropdown(styleName);
+
+          }
+
+          alert(`Custom style '${styleName}' created successfully!`);
+        } catch (err) {
+          alert("Style creation failed: " + err.message);
+          console.error(err);
+        }
+      });
+
+      // Enable/disable apply style button based on dropdown selection
+      customStylesDropdown.addEventListener("change", () => {
+        const selectedStyle = customStylesDropdown.value;
+        applyStyleButton.disabled = !selectedStyle;
+      });
+
+      // Apply selected custom style to current text selection
+      applyStyleButton.addEventListener("click", async () => {
+        const selectedStyle = customStylesDropdown.value;
+        if (!selectedStyle || !customStyles[selectedStyle]) {
+          alert("Please select a valid custom style.");
+          return;
+        }
+
+        try {
+          // Apply all formatting from the selected style
+          const format = customStyles[selectedStyle];
+          await set("setBaseline", format.baseline);
+          await set("setBold", format.bold);
+          await set("setFontName", format.fontName);
+          await set("setFontSize", format.fontSize);
+          await set("setForeColor", format.foreColor);
+          await set("setItalic", format.italic);
+          await set("setStrikeout", format.strikeout);
+          await set("setTextBackColor", format.textBackColor);
+          await set("setUnderline", format.underline);
+
+          console.log(`Custom style '${selectedStyle}' applied successfully.`);
+        } catch (err) {
+          alert("Failed to apply style: " + err.message);
+          console.error(err);
+        }
+      });
+    });
+
+</script>
